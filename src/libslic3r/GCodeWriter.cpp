@@ -350,8 +350,17 @@ std::string GCodeWriter::set_temperature(unsigned int temperature, GCodeFlavor f
     }
     gcode << " ; " << comment << "\n";
 
-    if ((flavor == gcfTeacup || flavor == gcfRepRapFirmware) && wait)
-        gcode << "M116 ; wait for temperature to be reached\n";
+    if ((flavor == gcfTeacup || flavor == gcfRepRapFirmware) && wait) {
+        gcode << "M116";
+        // Bare M116 waits for every heater. On an RRF toolchanger the idle tools sit at
+        // standby, so name the tool when we have one. The index is the same value already
+        // written on the G10 P above: the filament id toolchange() emits as T<n>, or the
+        // physical tool the instance overload translated for IMEX. tool == -1 (single
+        // tool / SEMM) and Teacup keep the bare command.
+        if (flavor == gcfRepRapFirmware && tool != -1)
+            gcode << " P" << tool;
+        gcode << " ; wait for temperature to be reached\n";
+    }
 
     return gcode.str();
 }

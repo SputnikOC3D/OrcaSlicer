@@ -1383,17 +1383,59 @@ SCENARIO("set_temperature wait=true handling per firmware", "[GCodeWriter][Tempe
         std::string out = GCodeWriter::set_temperature(210, gcfTeacup, true, -1, std::string());
         THEN("output emits M104 + a separate M116 poll (Teacup doesn't support M109)") {
             REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("M104 S210"));
-            REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("M116"));
+            REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("M116 ; wait for temperature to be reached"));
+            REQUIRE_THAT(out, !Catch::Matchers::ContainsSubstring("M116 P"));
             REQUIRE_THAT(out, !Catch::Matchers::ContainsSubstring("M109"));
         }
     }
-    WHEN("flavor is RepRapFirmware with wait") {
+    WHEN("flavor is RepRapFirmware with wait and no tool index") {
         std::string out = GCodeWriter::set_temperature(210, gcfRepRapFirmware, true, -1, std::string());
-        THEN("output emits G10 + M116 (same poll pattern as Teacup)") {
+        THEN("output emits G10 + a bare M116 (single tool has nothing to name)") {
             REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("G10 S210"));
-            REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("M116"));
+            REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("M116 ; wait for temperature to be reached"));
+            REQUIRE_THAT(out, !Catch::Matchers::ContainsSubstring("M116 P"));
         }
     }
+}
+
+TEST_CASE("RepRapFirmware M116 waits only for the named tool", "[GCodeWriter][Temperature]") {
+    // tool 0 is a real tool. The sentinel for "no index" is -1, covered above.
+    std::string tool0 = GCodeWriter::set_temperature(210, gcfRepRapFirmware, true, 0, std::string());
+    REQUIRE_THAT(tool0, Catch::Matchers::ContainsSubstring("G10 S210 P0"));
+    REQUIRE_THAT(tool0, Catch::Matchers::ContainsSubstring("M116 P0 ; wait for temperature to be reached"));
+
+    std::string tool2 = GCodeWriter::set_temperature(220, gcfRepRapFirmware, true, 2, std::string());
+    REQUIRE_THAT(tool2, Catch::Matchers::ContainsSubstring("G10 S220 P2"));
+    REQUIRE_THAT(tool2, Catch::Matchers::ContainsSubstring("M116 P2 ; wait for temperature to be reached"));
+
+    std::string no_wait = GCodeWriter::set_temperature(220, gcfRepRapFirmware, false, 2, std::string());
+    REQUIRE_THAT(no_wait, Catch::Matchers::ContainsSubstring("G10 S220 P2"));
+    REQUIRE_THAT(no_wait, !Catch::Matchers::ContainsSubstring("M116"));
+
+    // Teacup shares the M116 poll and has no per-tool form. A tool index qualifies only M104.
+    std::string teacup = GCodeWriter::set_temperature(210, gcfTeacup, true, 2, std::string());
+    REQUIRE_THAT(teacup, Catch::Matchers::ContainsSubstring("M104 S210 T2"));
+    REQUIRE_THAT(teacup, Catch::Matchers::ContainsSubstring("M116 ; wait for temperature to be reached"));
+    REQUIRE_THAT(teacup, !Catch::Matchers::ContainsSubstring("M116 P"));
+}
+
+TEST_CASE("RepRapFirmware multi-extruder wait uses the same tool index as T<n>", "[GCodeWriter][Temperature]") {
+    // toolchange() writes T + filament id. Ooze prevention and the first-layer temperature
+    // loop call this overload with that same id. On a non-IMEX multi-extruder printer it
+    // passes through; a single extruder forces -1 and keeps a bare M116.
+    GCodeWriter writer;
+    writer.config.gcode_flavor.value = gcfRepRapFirmware;
+    writer.multiple_extruders = true;
+
+    std::string out = writer.set_temperature(215, true, 1);
+    REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("G10 S215 P1"));
+    REQUIRE_THAT(out, Catch::Matchers::ContainsSubstring("M116 P1 ; wait for temperature to be reached"));
+
+    writer.multiple_extruders = false;
+    std::string single = writer.set_temperature(215, true, 1);
+    REQUIRE_THAT(single, Catch::Matchers::ContainsSubstring("G10 S215 ;"));
+    REQUIRE_THAT(single, Catch::Matchers::ContainsSubstring("M116 ; wait for temperature to be reached"));
+    REQUIRE_THAT(single, !Catch::Matchers::ContainsSubstring("M116 P"));
 }
 
 SCENARIO("set_temperature per-tool qualifier routing for IMEX secondary carriages",
